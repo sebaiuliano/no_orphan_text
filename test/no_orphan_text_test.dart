@@ -331,6 +331,17 @@ void main() {
       expect(result.fixed, ['aaaa bbbbbbbb', '12 ccc ee']);
     });
 
+    testWidgets('fixing a pair does not split the last two words', (
+      tester,
+    ) async {
+      // "24 cccc-" fits on a line, and "dddd" goes after the hyphen.
+      await _expectUntouched(
+        tester,
+        _text('aaaaaaaaaaaaaaaa 28 November 24 cccc-dddd'),
+        keepTogether: _numberAndNext,
+      );
+    });
+
     testWidgets('lays out again when the function changes', (tester) async {
       final text = _text('aaaa bbbb ccccccc 12 dddd eeee');
       await tester.pumpWidget(_frame(NoOrphanText(child: text)));
@@ -444,6 +455,26 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(tester.getSize(find.byType(IntrinsicHeight)), plain);
       expect(_lines(tester), _orphanFixed);
+    });
+
+    testWidgets('takes taps in the whole widget, like Text', (tester) async {
+      for (final (data, height) in [(_orphan, null), ('aaaa', 100.0)]) {
+        var taps = 0;
+        await tester.pumpWidget(
+          _frame(
+            SizedBox(
+              height: height,
+              child: GestureDetector(
+                onTap: () => taps++,
+                child: NoOrphanText(child: _text(data)),
+              ),
+            ),
+          ),
+        );
+        final rect = tester.getRect(find.byType(NoOrphanText));
+        await tester.tapAt(rect.bottomRight - const Offset(1, 1));
+        expect(taps, 1);
+      }
     });
 
     testWidgets('dry layout, intrinsic sizes and baseline are the same', (
@@ -584,6 +615,69 @@ void main() {
       await tester.pumpWidget(aligned(TextAlign.left));
       await tester.pumpWidget(aligned(TextAlign.right));
       expect(firstGlyph(tester), moreOrLessEquals(60, epsilon: 0.1));
+    });
+
+    testWidgets('a new alignment works on a text with no fix', (tester) async {
+      for (final data in ['aaaa', 'aaaa bbbb cccc dddd eeee ffff']) {
+        for (final label in [null, 'label']) {
+          await tester.pumpWidget(const SizedBox());
+          for (final align in [TextAlign.left, TextAlign.center]) {
+            await tester.pumpWidget(
+              _frame(
+                NoOrphanText(
+                  child: Text(
+                    data,
+                    style: _style,
+                    textAlign: align,
+                    semanticsLabel: label,
+                  ),
+                ),
+              ),
+            );
+            expect(tester.takeException(), isNull);
+          }
+        }
+      }
+    });
+
+    testWidgets('the child can change its structure', (tester) async {
+      for (final label in [null, 'label', null]) {
+        await tester.pumpWidget(
+          _frame(
+            NoOrphanText(
+              child: Text(_orphan, style: _style, semanticsLabel: label),
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        expect(_lines(tester), _orphanFixed);
+      }
+    });
+
+    testWidgets('works with no height', (tester) async {
+      for (final (data, align) in [
+        (_orphan, TextAlign.left),
+        ('aaaa bbbb', TextAlign.right),
+        (_orphan, TextAlign.center),
+      ]) {
+        await tester.pumpWidget(
+          _frame(
+            SizedBox(
+              height: 0,
+              child: NoOrphanText(
+                child: Text(
+                  data,
+                  style: _style,
+                  textAlign: align,
+                  semanticsLabel: 'label',
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        expect(tester.getSize(find.byType(NoOrphanText)), const Size(200, 0));
+      }
     });
 
     testWidgets('left to justify stops fixing', (tester) async {

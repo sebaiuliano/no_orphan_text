@@ -61,14 +61,17 @@ a plain `Text` would show them. The text is also left alone when it:
 - does not wrap, or has a line break (`\n`);
 - has an inline widget (`WidgetSpan`);
 - is justified;
-- has a word wider than the widget, or more than 100 lines;
-- ends in a script written without spaces, such as Chinese, Japanese or Thai.
+- has a word wider than the widget, or more than 100 lines.
+
+A text that ends in a script written without spaces, such as Chinese, Japanese
+or Thai, is not checked for orphans. Only `keepTogether` applies.
 
 A word is never broken to fix the text, not even at a hyphen or a slash.
 Right-to-left text works.
 
-In a text that is fixed, the `Text` inside is narrower than `NoOrphanText`. In
-tests, measure `NoOrphanText` to get the size the text takes on screen.
+In a text that is fixed, the `Text` inside is narrower than `NoOrphanText`, and
+so is the area that a screen reader highlights. In tests, measure `NoOrphanText`
+to get the size the text takes on screen.
 
 To make all the lines about the same length, which this package does not do,
 look for a text balancing package.

@@ -20,7 +20,7 @@ typedef KeepTogether = bool Function(String word, String nextWord);
 /// ```
 ///
 /// The text is laid out a little narrower, just enough to bring one more word
-/// down to the last line. Everything else stays as with the plain [Text]:
+/// down to the last line. To the widgets around it, nothing changes:
 ///
 ///  * the widget has the same size and the text has the same number of lines;
 ///  * the string is not changed, so finders and screen readers see the same
@@ -33,15 +33,16 @@ typedef KeepTogether = bool Function(String word, String nextWord);
 ///  * does not soft-wrap, or holds a line break (`\n`);
 ///  * holds an inline widget ([WidgetSpan]);
 ///  * is justified ([TextAlign.justify]);
-///  * has a word wider than the widget, or more than 100 lines;
-///  * ends in a script written without spaces, such as Chinese, Japanese or
-///    Thai.
+///  * has a word wider than the widget, or more than 100 lines.
+///
+/// A text that ends in a script written without spaces, such as Chinese,
+/// Japanese or Thai, is not checked for orphans. Only [keepTogether] applies.
 ///
 /// A word is never broken to fix the text, not even at a hyphen or a slash.
 ///
 /// It works inside [IntrinsicHeight] and other widgets that ask for intrinsic
 /// sizes, because it does not use a [LayoutBuilder].
-class NoOrphanText extends SingleChildRenderObjectWidget {
+final class NoOrphanText extends SingleChildRenderObjectWidget {
   /// Wraps [child], a [Text] or a [Text.rich].
   const NoOrphanText({super.key, this.keepTogether, required Text super.child});
 
@@ -169,32 +170,31 @@ class _RenderNoOrphanText extends RenderShiftedBox
     }
     // With a tight height, a new text would lay out the child alone and never
     // get here. The height is put back when setting the size.
-    final childConstraints = constraints.copyWith(minHeight: 0);
+    var childConstraints = constraints.copyWith(minHeight: 0);
+    if (childConstraints.isTight) childConstraints = constraints.loosen();
     final paragraph = _paragraphOf(child);
     final inputs = paragraph == null ? null : _Inputs.of(paragraph);
     if (inputs == null || inputs != _inputs || constraints != _constraints) {
       // First as the plain text. Its lines tell whether it needs a fix.
       child.layout(childConstraints, parentUsesSize: true);
-      _plainSize = constraints.constrain(child.size);
+      // A copy, because in debug mode the size belongs to that child.
+      _plainSize = Size.copy(constraints.constrain(child.size));
       _constraints = constraints;
       if (inputs != _inputs) _read(inputs);
       _fixedWidth = paragraph == null ? null : _widthFor(paragraph);
     }
     final width = _fixedWidth;
-    final parentData = child.parentData! as BoxParentData;
-    if (width == null) {
-      child.layout(childConstraints, parentUsesSize: true);
-      size = constraints.constrain(child.size);
-      parentData.offset = Offset.zero;
-      return;
-    }
-    size = _plainSize;
     child.layout(
-      BoxConstraints(maxWidth: width, maxHeight: constraints.maxHeight),
+      width == null
+          ? childConstraints
+          : BoxConstraints(maxWidth: width, maxHeight: constraints.maxHeight),
       parentUsesSize: true,
     );
-    parentData.offset = Offset(
-      _alignedOffset(size.width - child.size.width, paragraph!),
+    size = width == null ? constraints.constrain(child.size) : _plainSize;
+    (child.parentData! as BoxParentData).offset = Offset(
+      paragraph == null
+          ? 0
+          : _alignedOffset(size.width - child.size.width, paragraph),
       0,
     );
   }
@@ -240,8 +240,10 @@ class _RenderNoOrphanText extends RenderShiftedBox
     // It fit on one line in less space (a pixel of slack for rounding).
     final oneLineWidth = _oneLineWidth;
     if (oneLineWidth != null && maxWidth >= oneLineWidth + 1) return true;
-    if (paragraph.didExceedMaxLines) return true;
+    // Reads the boxes before anything else: a new alignment drops the lines of
+    // the paragraph, and this lays them out again.
     final boxes = _boxes(paragraph, 0, _plain.length);
+    if (paragraph.didExceedMaxLines) return true;
     if (_shareLine(boxes)) {
       var left = double.infinity;
       var right = double.negativeInfinity;
@@ -382,6 +384,7 @@ class _RenderNoOrphanText extends RenderShiftedBox
         for (final pair in _pairs!)
           if (ends.contains(pair.firstEnd)) pair.start,
       },
+      splitsLastPair: ends.contains(_lastPair?.firstEnd),
       brokenWords: brokenWords,
     );
   }
@@ -396,6 +399,10 @@ class _RenderNoOrphanText extends RenderShiftedBox
       TextAlign.end => ltr ? free : 0,
     };
   }
+
+  // Like a paragraph, takes the taps next to its lines too.
+  @override
+  bool hitTestSelf(Offset position) => true;
 
   @override
   Size computeDryLayout(covariant BoxConstraints constraints) =>
@@ -440,6 +447,7 @@ class _Lines {
   const _Lines({
     required this.orphan,
     required this.splitPairs,
+    required this.splitsLastPair,
     required this.brokenWords,
   });
 
@@ -448,6 +456,9 @@ class _Lines {
 
   /// The pairs to keep together that are split, by where they start.
   final Set<int> splitPairs;
+
+  /// Whether the last two words are split.
+  final bool splitsLastPair;
 
   /// Where a line ends in the middle of a word.
   final Set<int> brokenWords;
@@ -458,6 +469,7 @@ class _Lines {
   bool improves(_Lines plain) =>
       (plain.orphan || !orphan) &&
       plain.splitPairs.containsAll(splitPairs) &&
+      (plain.splitsLastPair || !splitsLastPair) &&
       plain.brokenWords.containsAll(brokenWords) &&
       isBetterThan(plain);
 
