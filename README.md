@@ -46,6 +46,9 @@ NoOrphanText(
 Pass a top-level or static function. A closure created in `build` is a new
 object each time, and makes the text lay out again.
 
+It is not called with the last two words when they already have to share a line
+to avoid an orphan.
+
 The package has no word lists and knows no language: which words go together is
 up to you.
 
@@ -58,9 +61,14 @@ a plain `Text` would show them. The text is also left alone when it:
 - does not wrap, or has a line break (`\n`);
 - has an inline widget (`WidgetSpan`);
 - is justified;
+- has a word wider than the widget, or more than 100 lines;
 - ends in a script written without spaces, such as Chinese, Japanese or Thai.
 
+A word is never broken to fix the text, not even at a hyphen or a slash.
 Right-to-left text works.
+
+In a text that is fixed, the `Text` inside is narrower than `NoOrphanText`. In
+tests, measure `NoOrphanText` to get the size the text takes on screen.
 
 To make all the lines about the same length, which this package does not do,
 look for a text balancing package.
@@ -68,21 +76,22 @@ look for a text balancing package.
 ## Cost
 
 A text that needs no fix is laid out once, like a `Text`, and then its lines are
-checked. Only a text that needs a fix is measured again, up to nine times. The
-result is kept until the text or its constraints change.
+checked. Only a text that needs a fix is measured again, up to nine times, and
+then laid out at its new width. The result is kept until the text or its
+constraints change.
 
 Layout of 100 texts, in milliseconds. This is debug mode on a computer, so
 compare the columns with each other:
 
 | Case | Layout | Text (ms) | NoOrphanText (ms) |
 |---|---|---|---|
-| one line | first | 2.95 | 4.42 |
-| one line | new width | 0.73 | 1.62 |
-| wraps, already ends well | first | 1.66 | 3.02 |
-| wraps, already ends well | new width | 0.68 | 1.18 |
-| orphan, fixed | first | 1.47 | 2.44 |
-| orphan, fixed | new width | 0.73 | 1.08 |
-| orphan, no fix | first | 1.53 | 6.00 |
-| orphan, no fix | new width | 0.73 | 4.76 |
+| one line | first | 1.74 | 2.99 |
+| one line | new width | 0.45 | 0.82 |
+| wraps, already ends well | first | 1.39 | 2.73 |
+| wraps, already ends well | new width | 0.57 | 1.05 |
+| orphan, fixed | first | 1.34 | 2.25 |
+| orphan, fixed | new width | 0.58 | 0.96 |
+| orphan, no fix | first | 1.31 | 6.03 |
+| orphan, no fix | new width | 0.57 | 4.47 |
 
 Run it with `flutter test benchmark/layout_benchmark.dart` in the repository.

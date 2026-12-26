@@ -270,6 +270,13 @@ void main() {
       expect(result.plain.last, 'הההה');
       expect(result.fixed.last, 'דדדד הההה');
       expect(tester.getTopRight(find.byType(RichText)).dx, 200);
+      const end = Text(
+        'אאאא בבבב גגגג דדדד הההה',
+        style: _style,
+        textAlign: TextAlign.end,
+      );
+      await _compare(tester, end, direction: TextDirection.rtl);
+      expect(tester.getTopLeft(find.byType(RichText)).dx, 0);
     });
   });
 
@@ -309,6 +316,19 @@ void main() {
         keepTogether: _numberAndNext,
       );
       expect(result.fixed, result.plain);
+    });
+
+    testWidgets('tries narrower widths until one has no split pair', (
+      tester,
+    ) async {
+      // The first one leaves "12" at the end of a line.
+      final result = await _compare(
+        tester,
+        _text('aaaa bbbbbbbb 12 ccc ee'),
+        keepTogether: _numberAndNext,
+      );
+      expect(result.plain, ['aaaa bbbbbbbb 12 ccc', 'ee']);
+      expect(result.fixed, ['aaaa bbbbbbbb', '12 ccc ee']);
     });
 
     testWidgets('lays out again when the function changes', (tester) async {
@@ -473,6 +493,7 @@ void main() {
       expect(await pump(_orphan), _orphanFixed);
       // Text size.
       expect(await pump(_orphan, scale: 0.5), [_orphan]);
+      expect(tester.getSize(find.byType(NoOrphanText)), const Size(200, 5));
       expect(await pump(_orphan), _orphanFixed);
       // Style.
       expect(
@@ -511,6 +532,205 @@ void main() {
       await tester.pump();
       expect(_lines(tester), [_orphan]);
       expect(tester.getSize(find.byType(NoOrphanText)), const Size(200, 10));
+    });
+  });
+
+  group('updates', () {
+    const big = TextStyle(fontSize: 20, height: 1);
+
+    double firstGlyph(WidgetTester tester) {
+      final paragraph = _paragraph(tester);
+      final box = paragraph.getBoxesForSelection(
+        const TextSelection(baseOffset: 0, extentOffset: 1),
+      );
+      return paragraph.localToGlobal(Offset(box.first.left, 0)).dx;
+    }
+
+    testWidgets('a new text is fixed under tight constraints', (tester) async {
+      Widget tight(String data) => _frame(
+            SizedBox(height: 100, child: NoOrphanText(child: _text(data))),
+          );
+      await tester.pumpWidget(tight('loading'));
+      await tester.pumpWidget(tight(_orphan));
+      expect(_lines(tester), _orphanFixed);
+      expect(tester.getSize(find.byType(NoOrphanText)), const Size(200, 100));
+      await tester.pumpWidget(tight('loading'));
+      expect(_lines(tester), ['loading']);
+      expect(tester.getSize(find.byType(NoOrphanText)), const Size(200, 100));
+    });
+
+    for (final (from, to, x) in [
+      (TextAlign.left, TextAlign.right, 60.0),
+      (TextAlign.right, TextAlign.left, 0.0),
+      (TextAlign.left, TextAlign.center, 30.0),
+    ]) {
+      testWidgets('${from.name} to ${to.name} moves the text', (tester) async {
+        await tester.pumpWidget(
+          _frame(NoOrphanText(child: _text(_orphan, align: from))),
+        );
+        await tester.pumpWidget(
+          _frame(NoOrphanText(child: _text(_orphan, align: to))),
+        );
+        expect(firstGlyph(tester), moreOrLessEquals(x, epsilon: 0.1));
+        expect(_lines(tester), _orphanFixed);
+      });
+    }
+
+    testWidgets('follows the alignment of DefaultTextStyle', (tester) async {
+      const child = NoOrphanText(child: Text(_orphan));
+      Widget aligned(TextAlign align) => _frame(
+            DefaultTextStyle(style: _style, textAlign: align, child: child),
+          );
+      await tester.pumpWidget(aligned(TextAlign.left));
+      await tester.pumpWidget(aligned(TextAlign.right));
+      expect(firstGlyph(tester), moreOrLessEquals(60, epsilon: 0.1));
+    });
+
+    testWidgets('left to justify stops fixing', (tester) async {
+      for (final align in [TextAlign.left, TextAlign.justify]) {
+        await tester.pumpWidget(
+          _frame(NoOrphanText(child: _text(_orphan, align: align))),
+        );
+      }
+      expect(_lines(tester), ['aaaa bbbb cccc dddd', 'eeee']);
+    });
+
+    testWidgets('overflow changes the lines', (tester) async {
+      Widget overflow(TextOverflow value) =>
+          _frame(NoOrphanText(child: _text(_orphan, overflow: value)));
+      Size size() => tester.getSize(find.byType(NoOrphanText));
+      await tester.pumpWidget(overflow(TextOverflow.clip));
+      expect(size(), const Size(200, 20));
+      await tester.pumpWidget(overflow(TextOverflow.ellipsis));
+      expect(size(), const Size(200, 10));
+      await tester.pumpWidget(overflow(TextOverflow.clip));
+      expect(_lines(tester), _orphanFixed);
+    });
+
+    testWidgets('a hot reload reads keepTogether again', (tester) async {
+      var together = false;
+      bool rule(String word, String nextWord) => together && word == '12';
+      await tester.pumpWidget(
+        _frame(
+          NoOrphanText(
+            keepTogether: rule,
+            child: _text('aaaa bbbb ccccccc 12 dddd eeee'),
+          ),
+        ),
+      );
+      expect(_lines(tester).last, 'dddd eeee');
+      together = true;
+      tester.renderObject(find.byType(NoOrphanText)).reassemble();
+      await tester.pump();
+      expect(_lines(tester).last, '12 dddd eeee');
+    });
+
+    testWidgets('mixed font sizes keep the number of lines', (tester) async {
+      const text = Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: 'aaaa', style: big),
+            TextSpan(text: ' aaaaaaaa aaaaaaaa aaaaaaaa'),
+            TextSpan(text: ' aa', style: big),
+          ],
+        ),
+        style: _style,
+        maxLines: 3,
+        overflow: TextOverflow.ellipsis,
+      );
+      await tester.pumpWidget(
+        _frame(const NoOrphanText(child: text), width: 220),
+      );
+      expect(_paragraph(tester).didExceedMaxLines, isFalse);
+    });
+
+    testWidgets('mixed font sizes keep the first baseline', (tester) async {
+      const text = Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: 'aaaa bbbb cccc '),
+            TextSpan(text: 'DD', style: big),
+            TextSpan(text: ' eeee'),
+          ],
+        ),
+        style: _style,
+      );
+      double labelTop() => tester.getTopLeft(find.text('label')).dy;
+      Widget row(Widget child) => _frame(
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Expanded(child: child),
+                const SizedBox(
+                  width: 50,
+                  child: Text('label', style: _style),
+                ),
+              ],
+            ),
+            width: 250,
+          );
+      await tester.pumpWidget(row(text));
+      final plain = labelTop();
+      await tester.pumpWidget(row(const NoOrphanText(child: text)));
+      expect(labelTop(), plain);
+    });
+  });
+
+  group('words', () {
+    testWidgets('are never broken by the fix', (tester) async {
+      await _expectUntouched(tester, _text('aaaa 한국어를공부 and'), width: 110);
+      await _expectUntouched(
+        tester,
+        _text('see example.com/page now'),
+        width: 200,
+      );
+    });
+
+    testWidgets('a pair is fixed even when the orphan has no fix', (
+      tester,
+    ) async {
+      final result = await _compare(
+        tester,
+        _text('aaaa bbbb ccccccc 12 dddd eeeeeeeeeeeeeeeeee'),
+        keepTogether: _numberAndNext,
+      );
+      expect(result.plain.first, 'aaaa bbbb ccccccc 12');
+      expect(result.fixed, [
+        'aaaa bbbb ccccccc',
+        '12 dddd',
+        'eeeeeeeeeeeeeeeeee',
+      ]);
+    });
+
+    testWidgets('the orphan is fixed even when a pair has no fix', (
+      tester,
+    ) async {
+      final result = await _compare(
+        tester,
+        _text('aaaa 12 bbbbbbbbbbbbbbbbbb cccc dddd eeee ffff gggg'),
+        keepTogether: _numberAndNext,
+      );
+      expect(result.plain.last, 'gggg');
+      expect(result.fixed, [
+        'aaaa 12',
+        'bbbbbbbbbbbbbbbbbb',
+        'cccc dddd eeee',
+        'ffff gggg',
+      ]);
+    });
+
+    testWidgets('a last word without spaces of its own is not an orphan', (
+      tester,
+    ) async {
+      await _expectUntouched(tester, _text('aaaa bbbb cccc dddd 受付'));
+    });
+
+    testWidgets('a text of more than 100 lines is left alone', (tester) async {
+      String lines(int count) => 'aaaaaaaaaaaaaaaaa ' * (count - 2) + _orphan;
+      final short = await _compare(tester, _text(lines(100)));
+      expect(short.fixed.last, 'dddd eeee');
+      await _expectUntouched(tester, _text(lines(101)));
     });
   });
 }

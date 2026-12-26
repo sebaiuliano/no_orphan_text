@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui show BoxHeightStyle;
+import 'dart:ui' as ui show BoxHeightStyle, LineMetrics;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -33,8 +33,11 @@ typedef KeepTogether = bool Function(String word, String nextWord);
 ///  * does not soft-wrap, or holds a line break (`\n`);
 ///  * holds an inline widget ([WidgetSpan]);
 ///  * is justified ([TextAlign.justify]);
+///  * has a word wider than the widget, or more than 100 lines;
 ///  * ends in a script written without spaces, such as Chinese, Japanese or
 ///    Thai.
+///
+/// A word is never broken to fix the text, not even at a hyphen or a slash.
 ///
 /// It works inside [IntrinsicHeight] and other widgets that ask for intrinsic
 /// sizes, because it does not use a [LayoutBuilder].
@@ -47,17 +50,20 @@ class NoOrphanText extends SingleChildRenderObjectWidget {
   /// For example, to keep a day next to its month:
   ///
   /// ```dart
+  /// const months = {'November', 'December'};
+  ///
   /// bool dayAndMonth(String word, String nextWord) =>
   ///     int.tryParse(word) != null && months.contains(nextWord);
   ///
   /// NoOrphanText(
   ///   keepTogether: dayAndMonth,
-  ///   child: Text('The fair runs from November 28 to 4 December'),
+  ///   child: Text('The street market runs from 28 November to 4 December'),
   /// )
   /// ```
   ///
-  /// It is called for each pair of neighboring words of a text that wraps, and
-  /// it must always return the same result for the same words. Prefer a
+  /// It is called with neighboring words of a text that wraps. It is not called
+  /// with the last two when they already have to share a line to avoid an
+  /// orphan. It must always return the same result for the same words. Prefer a
   /// top-level or static function: a closure created in a `build` method is a
   /// new object every time, and makes the text lay out again.
   ///
@@ -67,12 +73,17 @@ class NoOrphanText extends SingleChildRenderObjectWidget {
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderNoOrphanText(keepTogether);
+      _RenderNoOrphanText(keepTogether, _textAlign(context));
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
-    (renderObject as _RenderNoOrphanText).keepTogether = keepTogether;
+    (renderObject as _RenderNoOrphanText)
+      ..keepTogether = keepTogether
+      ..textAlign = _textAlign(context);
   }
+
+  TextAlign? _textAlign(BuildContext context) =>
+      (child! as Text).textAlign ?? DefaultTextStyle.of(context).textAlign;
 }
 
 /// Sizes itself like the plain text, lays the child out at the narrower width
@@ -83,13 +94,17 @@ class NoOrphanText extends SingleChildRenderObjectWidget {
 /// the search. The result is kept until the text or the constraints change.
 class _RenderNoOrphanText extends RenderShiftedBox
     with RelayoutWhenSystemFontsChangeMixin {
-  _RenderNoOrphanText(this._keepTogether) : super(null);
+  _RenderNoOrphanText(this._keepTogether, this._textAlign) : super(null);
 
   /// The narrowest width tried, as a fraction of the available width.
   static const double _minWidthFactor = 0.6;
 
   /// The most line breaks tried. Each one is a layout.
   static const int _maxSteps = 8;
+
+  /// The most lines a text can have to look for a fix. Reading where they end
+  /// gets slow with many more.
+  static const int _maxLines = 100;
 
   /// How much below the longest line the next width is tried: just enough to
   /// push its last word down.
@@ -115,6 +130,16 @@ class _RenderNoOrphanText extends RenderShiftedBox
     markNeedsLayout();
   }
 
+  /// The alignment of the child. A paragraph only paints again when it changes,
+  /// but here it moves the child.
+  TextAlign? get textAlign => _textAlign;
+  TextAlign? _textAlign;
+  set textAlign(TextAlign? value) {
+    if (value == _textAlign) return;
+    _textAlign = value;
+    markNeedsLayout();
+  }
+
   // What the last result was computed for.
   _Inputs? _inputs;
   BoxConstraints? _constraints;
@@ -129,10 +154,11 @@ class _RenderNoOrphanText extends RenderShiftedBox
   bool _eligible = false;
   // The width of the text when it fit on one line.
   double? _oneLineWidth;
-  // The pairs of words that should share a line. Null until the text wraps.
+  // The pairs of words that keepTogether wants on one line. Null until the
+  // text wraps.
   List<_Pair>? _pairs;
-  // Whether the last of [_pairs] is there to avoid an orphan.
-  bool _checksOrphan = false;
+  // The last two words, to avoid an orphan. Null when there is nothing to do.
+  _Pair? _lastPair;
 
   @override
   void performLayout() {
@@ -141,12 +167,15 @@ class _RenderNoOrphanText extends RenderShiftedBox
       size = constraints.smallest;
       return;
     }
+    // With a tight height, a new text would lay out the child alone and never
+    // get here. The height is put back when setting the size.
+    final childConstraints = constraints.copyWith(minHeight: 0);
     final paragraph = _paragraphOf(child);
     final inputs = paragraph == null ? null : _Inputs.of(paragraph);
     if (inputs == null || inputs != _inputs || constraints != _constraints) {
       // First as the plain text. Its lines tell whether it needs a fix.
-      child.layout(constraints, parentUsesSize: true);
-      _plainSize = child.size;
+      child.layout(childConstraints, parentUsesSize: true);
+      _plainSize = constraints.constrain(child.size);
       _constraints = constraints;
       if (inputs != _inputs) _read(inputs);
       _fixedWidth = paragraph == null ? null : _widthFor(paragraph);
@@ -154,18 +183,14 @@ class _RenderNoOrphanText extends RenderShiftedBox
     final width = _fixedWidth;
     final parentData = child.parentData! as BoxParentData;
     if (width == null) {
-      child.layout(constraints, parentUsesSize: true);
-      size = child.size;
+      child.layout(childConstraints, parentUsesSize: true);
+      size = constraints.constrain(child.size);
       parentData.offset = Offset.zero;
       return;
     }
     size = _plainSize;
     child.layout(
-      BoxConstraints(
-        maxWidth: width,
-        minHeight: constraints.minHeight,
-        maxHeight: constraints.maxHeight,
-      ),
+      BoxConstraints(maxWidth: width, maxHeight: constraints.maxHeight),
       parentUsesSize: true,
     );
     parentData.offset = Offset(
@@ -227,10 +252,12 @@ class _RenderNoOrphanText extends RenderShiftedBox
       if (boxes.isNotEmpty) _oneLineWidth = right - left;
       return true;
     }
-    for (final pair in _pairs ??= _readPairs()) {
-      if (!_shareLine(_boxes(paragraph, pair.start, pair.end))) return false;
-    }
-    return true;
+    if (_pairs == null) _readPairs();
+    bool shareLine(_Pair pair) =>
+        _shareLine(_boxes(paragraph, pair.start, pair.end));
+    final lastPair = _lastPair;
+    return (lastPair == null || shareLine(lastPair)) &&
+        _pairs!.every(shareLine);
   }
 
   static List<TextBox> _boxes(RenderParagraph paragraph, int start, int end) =>
@@ -247,24 +274,20 @@ class _RenderNoOrphanText extends RenderShiftedBox
     return true;
   }
 
-  List<_Pair> _readPairs() {
+  void _readPairs() {
     final words = _word.allMatches(_plain).toList();
     // Two words on two lines can't share the last one.
-    if (words.length < 3) {
-      _checksOrphan = false;
-      return const [];
-    }
-    _checksOrphan = !_unspacedScript.hasMatch(words.last.group(0)!);
+    final checksOrphan =
+        words.length > 2 && !_unspacedScript.hasMatch(words.last.group(0)!);
+    _Pair pairAt(int i) =>
+        _Pair(words[i].start, words[i].end, words[i + 1].end);
+    _lastPair = checksOrphan ? pairAt(words.length - 2) : null;
     final keepTogether = this.keepTogether;
-    final last = words.length - 2;
-    return [
-      if (keepTogether != null)
-        for (var i = 0; i <= last; i++)
-          if ((i < last || !_checksOrphan) &&
-              keepTogether(words[i].group(0)!, words[i + 1].group(0)!))
-            _Pair(words[i].start, words[i].end, words[i + 1].end),
-      if (_checksOrphan)
-        _Pair(words[last].start, words[last].end, words[last + 1].end),
+    _pairs = [
+      if (keepTogether != null && words.length > 2)
+        for (var i = 0; i < words.length - (checksOrphan ? 2 : 1); i++)
+          if (keepTogether(words[i].group(0)!, words[i + 1].group(0)!))
+            pairAt(i),
     ];
   }
 
@@ -289,45 +312,53 @@ class _RenderNoOrphanText extends RenderShiftedBox
 
   double? _searchWith(TextPainter painter, double maxWidth) {
     painter.layout(maxWidth: maxWidth);
+    final plainMetrics = painter.computeLineMetrics();
+    if (plainMetrics.length > _maxLines) return null;
     final plain = _readLines(painter);
     if (plain.isClean) return null;
-    // A narrower width only ever adds lines: same height, same lines.
     final height = painter.height;
     // Never narrower than the longest word.
     final floor = math.max(
       maxWidth * _minWidthFactor,
       painter.minIntrinsicWidth,
     );
-    double? fallback;
+    double? bestWidth;
+    var best = plain;
+    var metrics = plainMetrics;
     var width = maxWidth;
     // Not a bisection, because a narrower width can bring back a bad break.
     // Every real line break is tried instead, widest first: just below the
     // longest line, its last word moves down and the next break shows up.
     for (var step = 0; step < _maxSteps; step++) {
-      width = math.min(width, _longestLine(painter)) - _nudge;
+      width = math.min(width, _longestLine(metrics)) - _nudge;
       if (width < floor) break;
       painter.layout(maxWidth: width);
-      if (painter.height != height) break;
+      metrics = painter.computeLineMetrics();
+      // A narrower width only ever adds lines.
+      if (metrics.length > plainMetrics.length) break;
+      // With mixed font sizes, moving a word can change how tall a line is.
+      if (painter.height != height ||
+          metrics.first.baseline != plainMetrics.first.baseline) {
+        continue;
+      }
       final lines = _readLines(painter);
+      if (!lines.improves(plain)) continue;
       if (lines.isClean) return width;
-      // Second best: no orphan, and no pair split that was not already.
-      if (fallback == null &&
-          plain.orphan &&
-          !lines.orphan &&
-          plain.splitPairs.containsAll(lines.splitPairs)) {
-        fallback = width;
+      if (bestWidth == null || lines.isBetterThan(best)) {
+        bestWidth = width;
+        best = lines;
       }
     }
-    return fallback;
+    return bestWidth;
   }
 
-  static double _longestLine(TextPainter painter) => painter
-      .computeLineMetrics()
-      .fold(0, (longest, line) => math.max(longest, line.width));
+  static double _longestLine(List<ui.LineMetrics> lines) =>
+      lines.fold(0, (longest, line) => math.max(longest, line.width));
 
   _Lines _readLines(TextPainter painter) {
     // Where each line but the last ends, without its trailing spaces.
     final ends = <int>{};
+    final brokenWords = <int>{};
     var start = 0;
     var last = '';
     while (true) {
@@ -338,18 +369,20 @@ class _RenderNoOrphanText extends RenderShiftedBox
       final boundary = painter.getLineBoundary(TextPosition(offset: start));
       final end = math.max(boundary.end, start + 1);
       last = _plain.substring(start, end).trimRight();
-      ends.add(start + last.length);
+      final lastEnd = start + last.length;
+      ends.add(lastEnd);
+      if (lastEnd < _plain.length && !_space.hasMatch(_plain[lastEnd])) {
+        brokenWords.add(lastEnd);
+      }
       start = end;
     }
     return _Lines(
-      orphan: _checksOrphan && !last.contains(_space),
+      orphan: _lastPair != null && !last.contains(_space),
       splitPairs: {
-        for (final (i, pair) in _pairs!.indexed)
-          // The last pair is the orphan's, unless it is also a kept pair.
-          if (ends.contains(pair.firstEnd) &&
-              !(_checksOrphan && i == _pairs!.length - 1))
-            pair.start,
+        for (final pair in _pairs!)
+          if (ends.contains(pair.firstEnd)) pair.start,
       },
+      brokenWords: brokenWords,
     );
   }
 
@@ -375,6 +408,13 @@ class _RenderNoOrphanText extends RenderShiftedBox
   ) =>
       child?.getDryBaseline(constraints, baseline);
 
+  // A hot reload can change what keepTogether returns.
+  @override
+  void reassemble() {
+    _inputs = null;
+    super.reassemble();
+  }
+
   // A font that loads late changes every measure.
   @override
   void systemFontsDidChange() {
@@ -397,7 +437,11 @@ class _Pair {
 /// What is wrong with the lines of a layout.
 @immutable
 class _Lines {
-  const _Lines({required this.orphan, required this.splitPairs});
+  const _Lines({
+    required this.orphan,
+    required this.splitPairs,
+    required this.brokenWords,
+  });
 
   /// Whether the last line holds a single word.
   final bool orphan;
@@ -405,7 +449,22 @@ class _Lines {
   /// The pairs to keep together that are split, by where they start.
   final Set<int> splitPairs;
 
+  /// Where a line ends in the middle of a word.
+  final Set<int> brokenWords;
+
   bool get isClean => !orphan && splitPairs.isEmpty;
+
+  /// Whether these lines fix something of [plain] and make nothing worse.
+  bool improves(_Lines plain) =>
+      (plain.orphan || !orphan) &&
+      plain.splitPairs.containsAll(splitPairs) &&
+      plain.brokenWords.containsAll(brokenWords) &&
+      isBetterThan(plain);
+
+  /// An orphan counts more than any number of split pairs.
+  bool isBetterThan(_Lines other) => orphan == other.orphan
+      ? splitPairs.length < other.splitPairs.length
+      : !orphan;
 }
 
 /// Everything in a paragraph that decides where its lines break.
@@ -420,6 +479,7 @@ class _Inputs {
         textDirection = paragraph.textDirection,
         textScaler = paragraph.textScaler,
         maxLines = paragraph.maxLines,
+        overflow = paragraph.overflow,
         softWrap = paragraph.softWrap,
         locale = paragraph.locale,
         strutStyle = paragraph.strutStyle,
@@ -431,6 +491,7 @@ class _Inputs {
   final TextDirection textDirection;
   final TextScaler textScaler;
   final int? maxLines;
+  final TextOverflow overflow;
   final bool softWrap;
   final Locale? locale;
   final StrutStyle? strutStyle;
@@ -445,6 +506,7 @@ class _Inputs {
       other.textDirection == textDirection &&
       other.textScaler == textScaler &&
       other.maxLines == maxLines &&
+      other.overflow == overflow &&
       other.softWrap == softWrap &&
       other.locale == locale &&
       other.strutStyle == strutStyle &&
@@ -458,6 +520,7 @@ class _Inputs {
         textDirection,
         textScaler,
         maxLines,
+        overflow,
         softWrap,
         locale,
         strutStyle,

@@ -4,9 +4,12 @@ import 'package:no_orphan_text/no_orphan_text.dart';
 void main() => runApp(const ExampleApp());
 
 const _texts = [
-  'Your table is ready and the kitchen closes at midnight',
-  'Bring a light jacket because the evenings by the lake can get cold',
+  // Ends with a single word.
+  'The library is open every day except Sunday',
+  // Splits "28 November".
   'The street market runs from 28 November to 4 December',
+  // Already ends well, so it stays the same.
+  'Bring a light jacket because the evenings by the lake can get cold',
 ];
 
 const _ink = Color(0xFF1B2430);
@@ -43,7 +46,7 @@ class _Comparison extends StatefulWidget {
 }
 
 class _ComparisonState extends State<_Comparison> {
-  double _width = 220;
+  double _width = 270;
 
   void _resize(DragUpdateDetails details) {
     setState(() => _width = (_width + details.delta.dx).clamp(120, 340));
