@@ -1,0 +1,28 @@
+name: no_orphan_text
+description: >-
+  Keeps a multi-line Text from ending with a single word on its last line,
+  without changing its size, its line count or its string.
+version: 0.1.0
+repository: https://github.com/sebaiuliano/no_orphan_text
+issue_tracker: https://github.com/sebaiuliano/no_orphan_text/issues
+topics:
+  - text
+  - typography
+  - layout
+  - widget
+screenshots:
+  - description: The same text with Text and with NoOrphanText.
+    path: doc/before_after.png
+
+environment:
+  sdk: ^3.5.0
+  flutter: ">=3.24.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_lints: ">=4.0.0 <7.0.0"
+  flutter_test:
+    sdk: flutter

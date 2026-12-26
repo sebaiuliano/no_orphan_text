@@ -1,0 +1,13 @@
+name: no_orphan_text_example
+description: Compares Text with NoOrphanText at any width.
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+  flutter: ">=3.24.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  no_orphan_text:
+    path: ../
