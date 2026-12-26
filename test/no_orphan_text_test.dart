@@ -862,4 +862,98 @@ void main() {
       await _expectUntouched(tester, _text(lines(101)));
     });
   });
+
+  group('details', () {
+    testWidgets('semantics labels of spans do not move the offsets',
+        (tester) async {
+      const text = Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+                text: 'aaaa',
+                semanticsLabel: 'a much longer label than the text'),
+            TextSpan(text: ' bbbb cccc dddd eeee'),
+          ],
+        ),
+        style: _style,
+      );
+      await tester.pumpWidget(_frame(const NoOrphanText(child: text)));
+      // "dddd eeee" goes down: the paragraph is narrower than the widget.
+      expect(_paragraph(tester).constraints.maxWidth, lessThan(200));
+    });
+
+    testWidgets('a new text reads its words again', (tester) async {
+      Widget app(String data) => _frame(
+            NoOrphanText(keepTogether: _numberAndNext, child: _text(data)),
+            width: 90,
+          );
+      await tester.pumpWidget(app('hhhhhhhh iiiiiiiiiiii 33 eeeee'));
+      await tester.pumpWidget(app('eeeee bb a'));
+      expect(_paragraph(tester).constraints.maxWidth, lessThan(90));
+    });
+
+    testWidgets('a truncated text is not rearranged', (tester) async {
+      await _expectUntouched(
+        tester,
+        _text('3 12 aa 12 eeeee hhhhhhhh ffffff hhhhhhhh eeeee', maxLines: 2),
+        keepTogether: _numberAndNext,
+        width: 100,
+      );
+    });
+
+    testWidgets('a pair with the last word of a script without spaces is kept',
+        (tester) async {
+      final result = await _compare(
+        tester,
+        _text('hhhhhhhh ffffff ggggggg 12 受付'),
+        keepTogether: _numberAndNext,
+        width: 100,
+      );
+      expect(result.fixed.last, '12 受付');
+    });
+
+    testWidgets('never goes below 60% of the width', (tester) async {
+      await _expectUntouched(
+        tester,
+        _text('3 eeeee bb cc a iiiiiiiiiiii'),
+        keepTogether: _numberAndNext,
+        width: 270,
+      );
+    });
+
+    testWidgets('keeps the height with mixed font sizes', (tester) async {
+      const text = Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: 'iiiiiiiiiii'),
+            TextSpan(text: 'i c', style: TextStyle(fontSize: 20)),
+            TextSpan(text: 'cc 한국'),
+          ],
+        ),
+        style: _style,
+      );
+      await tester.pumpWidget(_frame(text, width: 210));
+      final plain = _paragraph(tester).size;
+      await tester
+          .pumpWidget(_frame(const NoOrphanText(child: text), width: 210));
+      expect(_paragraph(tester).size.height, plain.height);
+    });
+
+    testWidgets('a no-break space does not make two words', (tester) async {
+      final result =
+          await _compare(tester, _text('aaaa bbbb cccc dddd eeee\u00a0?'));
+      expect(result.fixed.last, 'dddd eeee\u00a0?');
+    });
+
+    testWidgets('a justified text with a pair to keep is left alone',
+        (tester) async {
+      await _expectUntouched(
+        tester,
+        _text('dddd 受付 ggggggg eeeee bb iiiiiiiiiiii 3 ggggggg 受付',
+            align: TextAlign.justify),
+        keepTogether: _numberAndNext,
+        width: 140,
+      );
+    });
+  });
 }

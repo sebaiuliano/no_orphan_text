@@ -7,7 +7,7 @@ import 'package:flutter/widgets.dart';
 /// Whether a line should not break between [word] and [nextWord].
 ///
 /// Words are separated by whitespace and keep their punctuation, so the last
-/// word of "Open daily." is `daily.`.
+/// word of "Open daily." is `daily.`. A no-break space is part of the word.
 typedef KeepTogether = bool Function(String word, String nextWord);
 
 /// Wraps a [Text] so that its last line does not hold a single word (an
@@ -112,8 +112,9 @@ class _RenderNoOrphanText extends RenderShiftedBox {
   /// push its last word down.
   static const double _nudge = 0.01;
 
-  static final RegExp _word = RegExp(r'\S+');
-  static final RegExp _space = RegExp(r'\s');
+  // No-break spaces (U+00A0, U+2007, U+202F) are part of a word.
+  static final RegExp _word = RegExp(r'(?:\S|[\u00a0\u2007\u202f])+');
+  static final RegExp _space = RegExp(r'[^\S\u00a0\u2007\u202f]');
   static final RegExp _hardBreak = RegExp('[\n\r\v\f\u0085\u2028\u2029]');
 
   /// Scripts that wrap inside what looks like one word, for lack of spaces.
