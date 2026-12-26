@@ -54,7 +54,8 @@ up to you.
 
 ## Limitations
 
-The text is laid out a little narrower, so some texts have no fix. They stay as
+The text is laid out a little narrower, down to 60% of the width at most, so
+some texts have no fix. They stay as
 a plain `Text` would show them. The text is also left alone when it:
 
 - fits on one line, or is cut by `maxLines`;
@@ -70,7 +71,8 @@ A word is never broken to fix the text, not even at a hyphen or a slash.
 Right-to-left text works.
 
 In a text that is fixed, the `Text` inside is narrower than `NoOrphanText`, and
-so is the area that a screen reader highlights. In tests, measure `NoOrphanText`
+so are the area that a screen reader highlights and, in a selectable text, the
+area that shows the text cursor. In tests, measure `NoOrphanText`
 to get the size the text takes on screen.
 
 To make all the lines about the same length, which this package does not do,
@@ -80,21 +82,20 @@ look for a text balancing package.
 
 A text that needs no fix is laid out once, like a `Text`, and then its lines are
 checked. Only a text that needs a fix is measured again, up to nine times, and
-then laid out at its new width. The result is kept until the text or its
-constraints change.
+then laid out at its new width.
 
 Layout of 100 texts, in milliseconds. This is debug mode on a computer, so
 compare the columns with each other:
 
 | Case | Layout | Text (ms) | NoOrphanText (ms) |
 |---|---|---|---|
-| one line | first | 1.33 | 2.21 |
-| one line | new width | 0.39 | 0.59 |
-| wraps, already ends well | first | 1.35 | 2.32 |
-| wraps, already ends well | new width | 0.58 | 0.97 |
-| orphan, fixed | first | 1.30 | 5.91 |
-| orphan, fixed | new width | 0.54 | 4.09 |
-| orphan, no fix | first | 1.24 | 4.08 |
-| orphan, no fix | new width | 0.48 | 3.05 |
+| one line | first | 1.74 | 2.50 |
+| one line | new width | 0.48 | 0.83 |
+| wraps, already ends well | first | 1.60 | 2.50 |
+| wraps, already ends well | new width | 0.70 | 1.09 |
+| orphan, fixed | first | 1.62 | 6.98 |
+| orphan, fixed | new width | 0.73 | 4.41 |
+| orphan, no fix | first | 1.72 | 5.08 |
+| orphan, no fix | new width | 0.75 | 3.75 |
 
 Run it with `flutter test benchmark/layout_benchmark.dart` in the repository.

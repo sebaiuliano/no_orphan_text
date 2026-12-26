@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -440,6 +441,39 @@ void main() {
   });
 
   group('layout', () {
+    testWidgets('keeps the width of the longest line of the plain text', (
+      tester,
+    ) async {
+      const text = Text(
+        _orphan,
+        style: _style,
+        textWidthBasis: TextWidthBasis.longestLine,
+      );
+      Widget loose(Widget child) => _frame(
+            Align(alignment: Alignment.topLeft, child: child),
+          );
+      await tester.pumpWidget(loose(text));
+      final plain = tester.getSize(find.byType(Text));
+      await tester.pumpWidget(loose(const NoOrphanText(child: text)));
+      expect(_lines(tester), _orphanFixed);
+      expect(tester.getSize(find.byType(NoOrphanText)), plain);
+    });
+
+    testWidgets('a text with a minimum height keeps its height', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _frame(
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 100),
+            child: NoOrphanText(child: _text(_orphan)),
+          ),
+        ),
+      );
+      expect(_lines(tester), _orphanFixed);
+      expect(tester.getSize(find.byType(RichText)).height, 100);
+    });
+
     testWidgets('works inside IntrinsicHeight', (tester) async {
       Widget row(Widget child) => _frame(
             IntrinsicHeight(
@@ -563,7 +597,8 @@ void main() {
       await tester.pump();
       expect(_lines(tester), [_orphan]);
       expect(tester.getSize(find.byType(NoOrphanText)), const Size(200, 10));
-    });
+      // The web can't read the font from a file.
+    }, skip: kIsWeb);
   });
 
   group('updates', () {

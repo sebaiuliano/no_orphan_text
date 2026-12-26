@@ -27,7 +27,8 @@ typedef KeepTogether = bool Function(String word, String nextWord);
 ///    text;
 ///  * a text that already ends well is left alone.
 ///
-/// The text is also left alone when no width fixes it, and when it:
+/// The text is also left alone when no slightly narrower width fixes it, and
+/// when it:
 ///
 ///  * fits on one line, or is cut by its `maxLines`;
 ///  * does not soft-wrap, or holds a line break (`\n`);
@@ -92,9 +93,9 @@ final class NoOrphanText extends SingleChildRenderObjectWidget {
 ///
 /// The child is laid out first at the full width. Its own paragraph tells
 /// whether the lines need a fix, and only then a [TextPainter] is created for
-/// the search. The result is kept until the text or the constraints change.
-class _RenderNoOrphanText extends RenderShiftedBox
-    with RelayoutWhenSystemFontsChangeMixin {
+/// the search. This runs again in every layout: remembering the width would
+/// need to know everything that can change it.
+class _RenderNoOrphanText extends RenderShiftedBox {
   _RenderNoOrphanText(this._keepTogether, this._textAlign) : super(null);
 
   /// The narrowest width tried, as a fraction of the available width.
@@ -127,7 +128,7 @@ class _RenderNoOrphanText extends RenderShiftedBox
   set keepTogether(KeepTogether? value) {
     if (value == _keepTogether) return;
     _keepTogether = value;
-    _inputs = null;
+    _pairs = null;
     markNeedsLayout();
   }
 
@@ -141,22 +142,9 @@ class _RenderNoOrphanText extends RenderShiftedBox
     markNeedsLayout();
   }
 
-  // What the last result was computed for.
-  _Inputs? _inputs;
-  BoxConstraints? _constraints;
-
-  // The last result: the narrower width (null: the text stays as is) and the
-  // size of the plain text.
-  double? _fixedWidth;
-  Size _plainSize = Size.zero;
-
-  // The text and what to look for in it.
+  // The text, and the pairs of words that keepTogether wants on one line. Null
+  // until the text wraps.
   String _plain = '';
-  bool _eligible = false;
-  // The width of the text when it fit on one line.
-  double? _oneLineWidth;
-  // The pairs of words that keepTogether wants on one line. Null until the
-  // text wraps.
   List<_Pair>? _pairs;
   // The last two words, to avoid an orphan. Null when there is nothing to do.
   _Pair? _lastPair;
@@ -168,33 +156,29 @@ class _RenderNoOrphanText extends RenderShiftedBox
       size = constraints.smallest;
       return;
     }
-    // With a tight height, a new text would lay out the child alone and never
-    // get here. The height is put back when setting the size.
-    var childConstraints = constraints.copyWith(minHeight: 0);
-    if (childConstraints.isTight) childConstraints = constraints.loosen();
-    final paragraph = _paragraphOf(child);
-    final inputs = paragraph == null ? null : _Inputs.of(paragraph);
-    if (inputs == null || inputs != _inputs || constraints != _constraints) {
-      // First as the plain text. Its lines tell whether it needs a fix.
-      child.layout(childConstraints, parentUsesSize: true);
-      // A copy, because in debug mode the size belongs to that child.
-      _plainSize = Size.copy(constraints.constrain(child.size));
-      _constraints = constraints;
-      if (inputs != _inputs) _read(inputs);
-      _fixedWidth = paragraph == null ? null : _widthFor(paragraph);
+    // With tight constraints, a new text would lay out the child alone and
+    // never get here. The width is put back when setting the size.
+    var childConstraints = constraints;
+    if (childConstraints.isTight) {
+      childConstraints = constraints.copyWith(minWidth: 0);
     }
-    final width = _fixedWidth;
-    child.layout(
-      width == null
-          ? childConstraints
-          : BoxConstraints(maxWidth: width, maxHeight: constraints.maxHeight),
-      parentUsesSize: true,
-    );
-    size = width == null ? constraints.constrain(child.size) : _plainSize;
+    if (childConstraints.isTight) childConstraints = constraints.loosen();
+    child.layout(childConstraints, parentUsesSize: true);
+    size = constraints.constrain(child.size);
+    final paragraph = _paragraphOf(child);
+    if (paragraph == null) {
+      (child.parentData! as BoxParentData).offset = Offset.zero;
+      return;
+    }
+    final width = _widthFor(paragraph);
+    if (width != null) {
+      child.layout(
+        childConstraints.copyWith(minWidth: 0, maxWidth: width),
+        parentUsesSize: true,
+      );
+    }
     (child.parentData! as BoxParentData).offset = Offset(
-      paragraph == null
-          ? 0
-          : _alignedOffset(size.width - child.size.width, paragraph),
+      _alignedOffset(size.width - child.size.width, paragraph),
       0,
     );
   }
@@ -212,48 +196,34 @@ class _RenderNoOrphanText extends RenderShiftedBox
   static bool _hasPlaceholder(InlineSpan span) =>
       !span.visitChildren((child) => child is! PlaceholderSpan);
 
-  void _read(_Inputs? inputs) {
-    _inputs = inputs;
-    _pairs = null;
-    _oneLineWidth = null;
-    _eligible = inputs != null &&
-        inputs.softWrap &&
-        inputs.maxLines != 1 &&
-        inputs.textAlign != TextAlign.justify &&
-        !_hasPlaceholder(inputs.text);
-    if (!_eligible) return;
-    _plain = inputs!.text.toPlainText(includeSemanticsLabels: false);
-    _eligible = !_hardBreak.hasMatch(_plain);
-  }
-
   /// The narrower width that fixes the lines of [paragraph], laid out as the
   /// plain text, or null when the text stays as is.
   double? _widthFor(RenderParagraph paragraph) {
     final maxWidth = constraints.maxWidth;
-    if (!_eligible || !maxWidth.isFinite || maxWidth <= 0) return null;
-    return _isClean(paragraph, maxWidth) ? null : _search(maxWidth);
+    if (!maxWidth.isFinite ||
+        maxWidth <= 0 ||
+        !paragraph.softWrap ||
+        paragraph.maxLines == 1 ||
+        paragraph.textAlign == TextAlign.justify ||
+        _hasPlaceholder(paragraph.text)) {
+      return null;
+    }
+    final plain = paragraph.text.toPlainText(includeSemanticsLabels: false);
+    if (plain != _plain) {
+      _plain = plain;
+      _pairs = null;
+    }
+    if (_isClean(paragraph) || _hardBreak.hasMatch(plain)) return null;
+    return _search(paragraph, maxWidth);
   }
 
   /// Whether the lines of [paragraph] need no fix. Reads the paragraph as it
   /// was laid out, without measuring the text again.
-  bool _isClean(RenderParagraph paragraph, double maxWidth) {
-    // It fit on one line in less space (a pixel of slack for rounding).
-    final oneLineWidth = _oneLineWidth;
-    if (oneLineWidth != null && maxWidth >= oneLineWidth + 1) return true;
+  bool _isClean(RenderParagraph paragraph) {
     // Reads the boxes before anything else: a new alignment drops the lines of
     // the paragraph, and this lays them out again.
-    final boxes = _boxes(paragraph, 0, _plain.length);
+    if (_shareLine(_boxes(paragraph, 0, _plain.length))) return true;
     if (paragraph.didExceedMaxLines) return true;
-    if (_shareLine(boxes)) {
-      var left = double.infinity;
-      var right = double.negativeInfinity;
-      for (final box in boxes) {
-        left = math.min(left, box.left);
-        right = math.max(right, box.right);
-      }
-      if (boxes.isNotEmpty) _oneLineWidth = right - left;
-      return true;
-    }
     if (_pairs == null) _readPairs();
     bool shareLine(_Pair pair) =>
         _shareLine(_boxes(paragraph, pair.start, pair.end));
@@ -293,17 +263,16 @@ class _RenderNoOrphanText extends RenderShiftedBox
     ];
   }
 
-  double? _search(double maxWidth) {
-    final inputs = _inputs!;
+  double? _search(RenderParagraph paragraph, double maxWidth) {
     final painter = TextPainter(
-      text: inputs.text,
-      textAlign: inputs.textAlign,
-      textDirection: inputs.textDirection,
-      textScaler: inputs.textScaler,
-      locale: inputs.locale,
-      strutStyle: inputs.strutStyle,
-      textWidthBasis: inputs.textWidthBasis,
-      textHeightBehavior: inputs.textHeightBehavior,
+      text: paragraph.text,
+      textAlign: paragraph.textAlign,
+      textDirection: paragraph.textDirection,
+      textScaler: paragraph.textScaler,
+      locale: paragraph.locale,
+      strutStyle: paragraph.strutStyle,
+      textWidthBasis: paragraph.textWidthBasis,
+      textHeightBehavior: paragraph.textHeightBehavior,
     );
     try {
       return _searchWith(painter, maxWidth);
@@ -368,7 +337,12 @@ class _RenderNoOrphanText extends RenderShiftedBox
         start++;
       }
       if (start >= _plain.length) break;
-      final boundary = painter.getLineBoundary(TextPosition(offset: start));
+      var boundary = painter.getLineBoundary(TextPosition(offset: start));
+      // On the web, before Flutter 3.50, the first offset of a line gives the
+      // line above.
+      if (boundary.end <= start) {
+        boundary = painter.getLineBoundary(TextPosition(offset: start + 1));
+      }
       final end = math.max(boundary.end, start + 1);
       last = _plain.substring(start, end).trimRight();
       final lastEnd = start + last.length;
@@ -418,16 +392,8 @@ class _RenderNoOrphanText extends RenderShiftedBox
   // A hot reload can change what keepTogether returns.
   @override
   void reassemble() {
-    _inputs = null;
+    _pairs = null;
     super.reassemble();
-  }
-
-  // A font that loads late changes every measure.
-  @override
-  void systemFontsDidChange() {
-    super.systemFontsDidChange();
-    _constraints = null;
-    _oneLineWidth = null;
   }
 }
 
@@ -477,66 +443,4 @@ class _Lines {
   bool isBetterThan(_Lines other) => orphan == other.orphan
       ? splitPairs.length < other.splitPairs.length
       : !orphan;
-}
-
-/// Everything in a paragraph that decides where its lines break.
-///
-/// Read from the paragraph instead of the [Text], so it already includes the
-/// ambient style and the accessibility settings.
-@immutable
-class _Inputs {
-  _Inputs.of(RenderParagraph paragraph)
-      : text = paragraph.text,
-        textAlign = paragraph.textAlign,
-        textDirection = paragraph.textDirection,
-        textScaler = paragraph.textScaler,
-        maxLines = paragraph.maxLines,
-        overflow = paragraph.overflow,
-        softWrap = paragraph.softWrap,
-        locale = paragraph.locale,
-        strutStyle = paragraph.strutStyle,
-        textWidthBasis = paragraph.textWidthBasis,
-        textHeightBehavior = paragraph.textHeightBehavior;
-
-  final InlineSpan text;
-  final TextAlign textAlign;
-  final TextDirection textDirection;
-  final TextScaler textScaler;
-  final int? maxLines;
-  final TextOverflow overflow;
-  final bool softWrap;
-  final Locale? locale;
-  final StrutStyle? strutStyle;
-  final TextWidthBasis textWidthBasis;
-  final TextHeightBehavior? textHeightBehavior;
-
-  @override
-  bool operator ==(Object other) =>
-      other is _Inputs &&
-      other.text == text &&
-      other.textAlign == textAlign &&
-      other.textDirection == textDirection &&
-      other.textScaler == textScaler &&
-      other.maxLines == maxLines &&
-      other.overflow == overflow &&
-      other.softWrap == softWrap &&
-      other.locale == locale &&
-      other.strutStyle == strutStyle &&
-      other.textWidthBasis == textWidthBasis &&
-      other.textHeightBehavior == textHeightBehavior;
-
-  @override
-  int get hashCode => Object.hash(
-        text,
-        textAlign,
-        textDirection,
-        textScaler,
-        maxLines,
-        overflow,
-        softWrap,
-        locale,
-        strutStyle,
-        textWidthBasis,
-        textHeightBehavior,
-      );
 }
