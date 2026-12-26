@@ -85,13 +85,13 @@ compare the columns with each other:
 
 | Case | Layout | Text (ms) | NoOrphanText (ms) |
 |---|---|---|---|
-| one line | first | 1.74 | 2.99 |
-| one line | new width | 0.45 | 0.82 |
-| wraps, already ends well | first | 1.39 | 2.73 |
-| wraps, already ends well | new width | 0.57 | 1.05 |
-| orphan, fixed | first | 1.34 | 2.25 |
-| orphan, fixed | new width | 0.58 | 0.96 |
-| orphan, no fix | first | 1.31 | 6.03 |
-| orphan, no fix | new width | 0.57 | 4.47 |
+| one line | first | 1.33 | 2.21 |
+| one line | new width | 0.39 | 0.59 |
+| wraps, already ends well | first | 1.35 | 2.32 |
+| wraps, already ends well | new width | 0.58 | 0.97 |
+| orphan, fixed | first | 1.30 | 5.91 |
+| orphan, fixed | new width | 0.54 | 4.09 |
+| orphan, no fix | first | 1.24 | 4.08 |
+| orphan, no fix | new width | 0.48 | 3.05 |
 
 Run it with `flutter test benchmark/layout_benchmark.dart` in the repository.
