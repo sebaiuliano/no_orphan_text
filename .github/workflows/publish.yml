@@ -1,0 +1,19 @@
+name: Publish to pub.dev
+
+# A tag like v0.1.1 publishes that version, after a review in the "pub.dev"
+# environment. The version in pubspec.yaml must be the same.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions: {}
+
+jobs:
+  publish:
+    permissions:
+      contents: read
+      id-token: write # Signs in to pub.dev as this repository, with no secret.
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1
+    with:
+      environment: pub.dev
